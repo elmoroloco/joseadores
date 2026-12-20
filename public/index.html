@@ -1,0 +1,44 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BenchRemote</title><style>body{font-family:system-ui;background:#111;color:#eee}video{width:min(96vw,720px);background:#000;border-radius:12px}</style></head>
+<body><h2>BenchRemote</h2>
+<label>Servidor WSS <input id="srv" value="wss://192.168.1.10:8443" size="28"></label>
+<label>Sala <input id="room" value="123456" size="6"></label>
+<button id="connect">Conectar</button>
+<p><button data-cmd='{"cmd":"back"}'>Atras</button> <button data-cmd='{"cmd":"home"}'>Home</button> <button data-cmd='{"cmd":"recents"}'>Recientes</button>
+<button data-media="play_pause">Play/Pause</button><button data-media="next">Next</button><button data-media="prev">Prev</button>
+<button data-media="vol_up">Vol+</button><button data-media="vol_down">Vol-</button><button data-media="mute">Mute</button></p>
+<video id="screen" autoplay playsinline muted></video>
+<p>Toca/desliza sobre el video para controlar. El video va cifrado DTLS-SRTP; signaling por WSS/TLS.</p>
+<script>
+let ws,pc;
+async function connect(){
+ const srv=document.getElementById('srv').value.replace(/^http:/,'ws:').replace(/^https:/,'wss:');
+ const room=document.getElementById('room').value;
+ ws=new WebSocket(srv);
+ pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+ pc.ontrack=e=>{document.getElementById('screen').srcObject=e.streams[0]};
+ pc.onicecandidate=e=>{if(e.candidate)ws.send(JSON.stringify({type:'ice',room,candidate:e.candidate.candidate,sdpMid:e.candidate.sdpMid}))};
+ ws.onopen=async()=>{
+  ws.send(JSON.stringify({type:'join',room,role:'viewer'}));
+  const offer=await pc.createOffer({offerToReceiveVideo:true}); await pc.setLocalDescription(offer);
+  ws.send(JSON.stringify({type:'offer',room,sdp:pc.localDescription.sdp}));
+ };
+ ws.onmessage=async ev=>{
+  const m=JSON.parse(ev.data);
+  if(m.type==='answer'){ await pc.setRemoteDescription({type:'answer',sdp:m.sdp}); }
+  if(m.type==='ice'&&m.candidate){ try{await pc.addIceCandidate({candidate:m.candidate,sdpMid:m.sdpMid||'0'})}catch(e){} }
+ };
+}
+function sendCmd(obj){ if(ws&&ws.readyState===1) ws.send(JSON.stringify({type:'cmd',room:document.getElementById('room').value,data:JSON.stringify(obj)})); }
+document.getElementById('connect').onclick=connect;
+document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>sendCmd(JSON.parse(b.dataset.cmd)));
+document.querySelectorAll('[data-media]').forEach(b=>b.onclick=()=>sendCmd({cmd:'media',action:b.dataset.media}));
+const v=document.getElementById('screen'); let sx,sy,st;
+v.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY;st=Date.now()});
+v.addEventListener('pointerup',e=>{
+ const r=v.getBoundingClientRect(), sxn=(sx-r.left)/r.width*v.videoWidth||0, syn=(sy-r.top)/r.height*v.videoHeight||0;
+ const exn=(e.clientX-r.left)/r.width*v.videoWidth||0, eyn=(e.clientY-r.top)/r.height*v.videoHeight||0;
+ if(Math.hypot(e.clientX-sx,e.clientY-sy)<12 && Date.now()-st<400) sendCmd({cmd:'tap',x:sxn,y:syn});
+ else sendCmd({cmd:'swipe',x1:sxn,y1:syn,x2:exn,y2:eyn});
+});
+</script></body></html>
